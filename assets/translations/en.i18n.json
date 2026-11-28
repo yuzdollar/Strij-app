@@ -1377,6 +1377,13 @@
     "choosePlan": "Choose a plan",
     "opensSite": "Opens the Strizh website",
     "account": "Account",
-    "signIn": "Sign in"
+    "signIn": "Sign in",
+    "signInTitle": "Sign in",
+    "signInHint": "Enter the email your subscription is on",
+    "haveSubscription": "I already have a subscription",
+    "locationsTitle": "Choose a location",
+    "locationsEmpty": "No locations available yet",
+    "tagPremium": "Premium",
+    "tagFree": "Free"
   }
 }

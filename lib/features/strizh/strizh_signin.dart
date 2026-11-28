@@ -1,0 +1,172 @@
+import 'package:flutter/material.dart';
+import 'package:gap/gap.dart';
+import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
+import 'package:hiddify/features/profile/model/profile_entity.dart';
+import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
+import 'package:hiddify/features/strizh/strizh_api.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+
+/// Вход по подписке ПРЯМО в приложении (из Premium-окна / экрана «подключено»),
+/// чтобы free-пользователь мог залогиниться в премиум, не уходя в Happ/на сайт.
+/// email → код → JWT → sub_id премиума → подставляем /sub как активный профиль и подключаем.
+Future<void> showStrizhSignIn(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: const _SignInSheet(),
+    ),
+  );
+}
+
+class _SignInSheet extends ConsumerStatefulWidget {
+  const _SignInSheet();
+
+  @override
+  ConsumerState<_SignInSheet> createState() => _SignInSheetState();
+}
+
+class _SignInSheetState extends ConsumerState<_SignInSheet> {
+  final _api = StrizhApi();
+  final _email = TextEditingController();
+  final _code = TextEditingController();
+  bool _codeStep = false;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Translations get _t => ref.read(translationsProvider).requireValue;
+
+  Future<void> _go(Future<void> Function() action) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on StrizhException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = _t.strizh.errNetwork);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _send() => _go(() async {
+        final e = _email.text.trim();
+        if (!e.contains('@') || !e.contains('.')) throw StrizhException(_t.strizh.errEmail);
+        await _api.requestCode(e);
+        if (mounted) setState(() => _codeStep = true);
+      });
+
+  Future<void> _verify() => _go(() async {
+        final code = _code.text.trim();
+        if (code.length < 4) throw StrizhException(_t.strizh.errCode);
+        final jwt = await _api.verify(_email.text.trim(), code);
+        final subId = await _api.premiumSubId(jwt);
+        if (subId == null) throw StrizhException(_t.strizh.errNoSub);
+        await ref.read(addProfileNotifierProvider.notifier).addManual(
+              url: StrizhApi.subUrl(subId),
+              userOverride: UserOverride(name: 'Strizh VPN'),
+            );
+        if (ref.read(addProfileNotifierProvider).hasError) {
+          throw StrizhException(_t.strizh.errApplySub);
+        }
+        try {
+          await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+        } catch (_) {/* авто-коннект не удался — покажется кнопка подключения */}
+        if (mounted) Navigator.of(context).pop();
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final t = ref.watch(translationsProvider).requireValue;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              t.strizh.signInTitle,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const Gap(6),
+            Text(
+              _codeStep ? t.strizh.codeSentTo(to: _email.text.trim()) : t.strizh.signInHint,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const Gap(16),
+            if (_error != null) ...[
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: theme.colorScheme.onErrorContainer, fontSize: 13),
+                ),
+              ),
+              const Gap(12),
+            ],
+            if (!_codeStep)
+              TextField(
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: t.strizh.email,
+                  hintText: t.strizh.emailHint,
+                  border: const OutlineInputBorder(),
+                ),
+              )
+            else
+              TextField(
+                controller: _code,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, letterSpacing: 6, fontWeight: FontWeight.bold),
+                decoration: const InputDecoration(hintText: '000000', border: OutlineInputBorder()),
+              ),
+            const Gap(14),
+            FilledButton(
+              onPressed: _loading ? null : (_codeStep ? _verify : _send),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: _loading
+                  ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(
+                      _codeStep ? t.strizh.loginAndConnect : t.strizh.getCode,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+            ),
+            if (_codeStep)
+              TextButton(
+                onPressed: _loading ? null : () => setState(() => _codeStep = false),
+                child: Text(t.strizh.changeEmail),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

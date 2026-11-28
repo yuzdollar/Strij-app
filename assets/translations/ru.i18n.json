@@ -1399,6 +1399,13 @@
     "choosePlan": "Выбрать тариф",
     "opensSite": "Откроется сайт Strizh",
     "account": "Аккаунт",
-    "signIn": "Войти"
+    "signIn": "Войти",
+    "signInTitle": "Вход по подписке",
+    "signInHint": "Введи email, на который оформлена подписка",
+    "haveSubscription": "У меня уже есть подписка — войти",
+    "locationsTitle": "Выбор страны",
+    "locationsEmpty": "Пока нет доступных локаций",
+    "tagPremium": "Премиум",
+    "tagFree": "Бесплатно"
   }
 }

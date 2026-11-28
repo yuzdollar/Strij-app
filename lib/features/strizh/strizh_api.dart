@@ -124,6 +124,17 @@ class StrizhApi {
     throw StrizhException(_msg(r, 'Не удалось получить бесплатный доступ'));
   }
 
+  /// Каталог локаций для экрана выбора страны: [{code, premium}]. Пусто при ошибке.
+  Future<List<Map<String, dynamic>>> locations() async {
+    try {
+      final r = await _send('GET', '/locations');
+      if (r.statusCode == 200 && r.data is List) {
+        return (r.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
   /// Premium шаг 1: отправить код на email.
   Future<void> requestCode(String email) async {
     final r = await _send('POST', '/auth/request-code', data: {'email': email});

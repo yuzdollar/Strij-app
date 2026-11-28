@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
-import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/theme/app_theme.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
@@ -16,6 +15,8 @@ import 'package:hiddify/features/proxy/keep_top/country_names.dart';
 import 'package:hiddify/features/proxy/model/proxy_entity.dart';
 import 'package:hiddify/features/strizh/strizh_api.dart';
 import 'package:hiddify/features/strizh/strizh_geo.dart';
+import 'package:hiddify/features/strizh/strizh_locations.dart';
+import 'package:hiddify/features/strizh/strizh_signin.dart';
 import 'package:hiddify/gen/assets.gen.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -92,7 +93,7 @@ class StrizhConnectedBody extends ConsumerWidget {
           const Gap(12),
           const ActiveProxyDelayIndicator(),
           const Spacer(flex: 3),
-          _LocationChip(countryCode: cc, name: locationName, onTap: () => context.goNamed('proxies')),
+          _LocationChip(countryCode: cc, name: locationName, onTap: () => showStrizhLocations(context)),
           const Gap(14),
           // Free — карточка «Бесплатно · 2 Мбит/с» (по макету, без «Unlimited»).
           // Premium — реальная полоса трафика подписки.
@@ -410,6 +411,7 @@ class _PremiumButton extends ConsumerWidget {
 /// Модалка Premium (по макету): молния, «Полная скорость, без лимитов»,
 /// «Локации по всему миру», кнопка «Выбрать тариф» → сайт strizhvpn.com.
 Future<void> showStrizhPremiumSheet(BuildContext context) {
+  final rootCtx = context; // внешний контекст — живёт после закрытия окна (для открытия входа)
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -484,6 +486,23 @@ Future<void> showStrizhPremiumSheet(BuildContext context) {
                   ),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: Text(t.strizh.choosePlan),
+                ),
+              ),
+              const Gap(12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    showStrizhSignIn(rootCtx);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: Text(t.strizh.haveSubscription),
                 ),
               ),
               const Gap(10),
