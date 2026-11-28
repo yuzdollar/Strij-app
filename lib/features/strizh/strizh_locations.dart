@@ -5,24 +5,33 @@ import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/ip_widget.dart';
+import 'package:hiddify/features/proxy/overview/proxies_overview_notifier.dart';
 import 'package:hiddify/features/strizh/strizh_api.dart';
 import 'package:hiddify/features/strizh/strizh_connected.dart';
 import 'package:hiddify/features/strizh/strizh_geo.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 /// Выбор страны подключения. Премиум-страны помечены короной; free-пользователь по премиум-стране
-/// получает Premium-окно (вход/покупка). Каталог берётся с бэкенда (/locations).
-Future<void> showStrizhLocations(BuildContext context) {
+/// получает Premium-окно (вход/покупка). Каталог берётся с бэкенда (/locations). Тап по доступной
+/// стране РЕАЛЬНО переключает выходной узел (changeProxy по совпадению страны), не просто вкл/выкл.
+///
+/// [parentRef] — ref родительского экрана (живёт после закрытия листа), используется для действий
+/// (подключение/переключение) уже ПОСЛЕ pop; собственный ref листа — только для построения UI.
+Future<void> showStrizhLocations(BuildContext context, WidgetRef parentRef) {
+  final rootCtx = context;
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (ctx) => const _LocationsSheet(),
+    builder: (ctx) => _LocationsSheet(parentRef: parentRef, rootCtx: rootCtx),
   );
 }
 
 class _LocationsSheet extends ConsumerStatefulWidget {
-  const _LocationsSheet();
+  const _LocationsSheet({required this.parentRef, required this.rootCtx});
+
+  final WidgetRef parentRef;
+  final BuildContext rootCtx;
 
   @override
   ConsumerState<_LocationsSheet> createState() => _LocationsSheetState();
@@ -31,6 +40,7 @@ class _LocationsSheet extends ConsumerStatefulWidget {
 class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
   final _api = StrizhApi();
   List<Map<String, dynamic>>? _locs;
+  bool _error = false;
 
   @override
   void initState() {
@@ -39,30 +49,67 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
   }
 
   Future<void> _load() async {
+    setState(() {
+      _error = false;
+      _locs = null;
+    });
     final l = await _api.locations();
-    if (mounted) setState(() => _locs = l);
+    if (!mounted) return;
+    setState(() {
+      if (l.isEmpty) {
+        // Пусто может быть и ошибкой сети, и реально пустым каталогом — различаем для кнопки «Повторить».
+        _locs = [];
+        _error = true;
+      } else {
+        _locs = l;
+      }
+    });
   }
 
   bool get _isFree {
-    final p = ref.read(activeProfileProvider).valueOrNull;
+    final p = widget.parentRef.read(activeProfileProvider).valueOrNull;
     if (p == null) return true;
     return p.name.toLowerCase().contains('free');
   }
 
   Future<void> _tap(Map<String, dynamic> loc) async {
     final premium = loc['premium'] == true;
+    final code = (loc['code'] as String? ?? '').toUpperCase();
     Navigator.of(context).pop();
     if (premium && _isFree) {
-      showStrizhPremiumSheet(context);
+      showStrizhPremiumSheet(widget.rootCtx);
       return;
     }
-    // Доступная локация: если ещё не подключены — подключаемся.
-    final s = ref.read(connectionNotifierProvider).valueOrNull;
-    final connected = s is Connected || s is HotReloading;
+    final ref = widget.parentRef; // родительский ref — живёт после закрытия листа
+    final cs = ref.read(connectionNotifierProvider).valueOrNull;
+    final connected = cs is Connected || cs is HotReloading;
     if (!connected) {
       try {
         await ref.read(connectionNotifierProvider.notifier).toggleConnection();
       } catch (_) {}
+    }
+    await _selectCountry(ref, code);
+  }
+
+  /// Выбирает выходной узел нужной страны в активной группе прокси. Группа появляется не сразу после
+  /// коннекта, поэтому пробуем несколько раз.
+  Future<void> _selectCountry(WidgetRef ref, String code) async {
+    if (code.isEmpty) return;
+    for (var i = 0; i < 12; i++) {
+      final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+      if (g != null) {
+        for (final it in g.items) {
+          final tagCc = it.tag.toUpperCase();
+          final geoCc = (it.ipinfo.countryCode).toUpperCase();
+          if (tagCc == code || geoCc == code) {
+            try {
+              await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, it.tag);
+            } catch (_) {}
+            return;
+          }
+        }
+      }
+      await Future.delayed(const Duration(milliseconds: 400));
     }
   }
 
@@ -91,6 +138,21 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
                 padding: EdgeInsets.symmetric(vertical: 36),
                 child: Center(child: CircularProgressIndicator()),
               )
+            else if (_error)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Column(
+                  children: [
+                    Text(
+                      t.strizh.errNetwork,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                    const Gap(12),
+                    OutlinedButton(onPressed: _load, child: Text(t.strizh.retry)),
+                  ],
+                ),
+              )
             else if (locs.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 28),
@@ -112,6 +174,7 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     final cc = (loc['code'] as String? ?? '').toUpperCase();
     final premium = loc['premium'] == true;
     final locked = premium && free;
+    final name = (loc['name'] as String?)?.trim();
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -131,7 +194,7 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
                 const Gap(12),
                 Expanded(
                   child: Text(
-                    strizhCountryName(cc),
+                    (name != null && name.isNotEmpty) ? name : strizhCountryName(cc),
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),

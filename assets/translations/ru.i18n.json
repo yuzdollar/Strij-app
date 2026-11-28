@@ -1406,6 +1406,8 @@
     "locationsTitle": "Выбор страны",
     "locationsEmpty": "Пока нет доступных локаций",
     "tagPremium": "Премиум",
-    "tagFree": "Бесплатно"
+    "tagFree": "Бесплатно",
+    "signOut": "Выйти",
+    "retry": "Повторить"
   }
 }

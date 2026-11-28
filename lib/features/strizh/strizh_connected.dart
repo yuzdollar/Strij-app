@@ -11,7 +11,6 @@ import 'package:hiddify/features/profile/widget/profile_tile.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_delay_indicator.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
 import 'package:hiddify/features/proxy/active/ip_widget.dart';
-import 'package:hiddify/features/proxy/keep_top/country_names.dart';
 import 'package:hiddify/features/proxy/model/proxy_entity.dart';
 import 'package:hiddify/features/strizh/strizh_api.dart';
 import 'package:hiddify/features/strizh/strizh_geo.dart';
@@ -20,37 +19,6 @@ import 'package:hiddify/features/strizh/strizh_signin.dart';
 import 'package:hiddify/gen/assets.gen.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-/// Короткие русские названия стран для частых VPN-локаций (фолбэк — английское countryNames, затем код).
-const _ruCountry = <String, String>{
-  'US': 'США',
-  'GB': 'Великобритания',
-  'DE': 'Германия',
-  'NL': 'Нидерланды',
-  'FR': 'Франция',
-  'FI': 'Финляндия',
-  'SE': 'Швеция',
-  'PL': 'Польша',
-  'TR': 'Турция',
-  'JP': 'Япония',
-  'SG': 'Сингапур',
-  'HK': 'Гонконг',
-  'CA': 'Канада',
-  'CH': 'Швейцария',
-  'AT': 'Австрия',
-  'LT': 'Литва',
-  'LV': 'Латвия',
-  'EE': 'Эстония',
-  'CZ': 'Чехия',
-  'RO': 'Румыния',
-  'BG': 'Болгария',
-  'UA': 'Украина',
-  'KZ': 'Казахстан',
-  'RU': 'Россия',
-  'AE': 'ОАЭ',
-  'ES': 'Испания',
-  'IT': 'Италия',
-};
 
 /// Экран «подключено» в стиле макета (референс = телефон-превью на лендинге strizhvpn.com):
 /// большая кнопка-стриж + пинг + чип локации + полоса трафика + «Перейти на Premium».
@@ -80,7 +48,7 @@ class StrizhConnectedBody extends ConsumerWidget {
     if (live.isNotEmpty) lastConnectedCountry = live; // запоминаем — чтобы флаг не откатывался
     final cc = lastConnectedCountry;
     final locationName = cc.isNotEmpty
-        ? (_ruCountry[cc] ?? countryNames[cc] ?? (activeProxy?.name ?? profile.name))
+        ? strizhCountryName(cc)
         : ((activeProxy?.name.isNotEmpty ?? false) ? activeProxy!.name : profile.name);
 
     return Padding(
@@ -93,7 +61,7 @@ class StrizhConnectedBody extends ConsumerWidget {
           const Gap(12),
           const ActiveProxyDelayIndicator(),
           const Spacer(flex: 3),
-          _LocationChip(countryCode: cc, name: locationName, onTap: () => showStrizhLocations(context)),
+          _LocationChip(countryCode: cc, name: locationName, onTap: () => showStrizhLocations(context, ref)),
           const Gap(14),
           // Free — карточка «Бесплатно · 2 Мбит/с» (по макету, без «Unlimited»).
           // Premium — реальная полоса трафика подписки.

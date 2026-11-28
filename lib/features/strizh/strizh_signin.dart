@@ -4,6 +4,7 @@ import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
+import 'package:hiddify/features/strizh/strizh_account.dart';
 import 'package:hiddify/features/strizh/strizh_api.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -72,9 +73,12 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
   Future<void> _verify() => _go(() async {
         final code = _code.text.trim();
         if (code.length < 4) throw StrizhException(_t.strizh.errCode);
-        final jwt = await _api.verify(_email.text.trim(), code);
+        final email = _email.text.trim();
+        final jwt = await _api.verify(email, code);
         final subId = await _api.premiumSubId(jwt);
         if (subId == null) throw StrizhException(_t.strizh.errNoSub);
+        // Запоминаем вход ДО подстановки профиля (после неё виджет может быть уничтожен → ref недоступен).
+        await ref.read(strizhAccountProvider.notifier).signIn(email);
         await ref.read(addProfileNotifierProvider.notifier).addManual(
               url: StrizhApi.subUrl(subId),
               userOverride: UserOverride(name: 'Strizh VPN'),

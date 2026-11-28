@@ -161,6 +161,11 @@ class HomePage extends HookConsumerWidget {
                             hasScrollBody: false,
                             child: StrizhConnectedBody(profile: profile),
                           ),
+                          // Пока профиль грузится — спиннер, а не экран входа (иначе мигает «Начать бесплатно»).
+                          AsyncLoading() => const SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Center(child: CircularProgressIndicator()),
+                          ),
                           _ => const SliverFillRemaining(
                             hasScrollBody: false,
                             child: StrizhOnboarding(),

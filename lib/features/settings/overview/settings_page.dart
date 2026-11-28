@@ -5,6 +5,10 @@ import 'package:hiddify/core/app_info/app_info_provider.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/features/common/general_pref_tiles.dart';
+import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
+import 'package:hiddify/features/profile/overview/profiles_notifier.dart';
+import 'package:hiddify/features/strizh/strizh_account.dart';
+import 'package:hiddify/features/strizh/strizh_signin.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -30,17 +34,12 @@ class SettingsPage extends HookConsumerWidget {
 
   final ConfigOptionSection? section;
 
-  Future<void> _openAccount() async {
-    try {
-      await launchUrl(Uri.parse('https://strizhvpn.com/account'), mode: LaunchMode.externalApplication);
-    } catch (_) {}
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
     final devMode = ref.watch(Preferences.developerMode);
     final version = ref.watch(appInfoProvider).requireValue.presentVersion;
+    final account = ref.watch(strizhAccountProvider).valueOrNull;
 
     return Scaffold(
       appBar: AppBar(
@@ -58,19 +57,25 @@ class SettingsPage extends HookConsumerWidget {
           const LocalePrefTile(),
           // Тема
           const ThemeModePrefTile(),
-          // Аккаунт
+          // Аккаунт — показывает состояние входа: почта + «Выйти», либо «Войти» (вход прямо в приложении).
           ListTile(
             leading: const Icon(Icons.person_rounded),
             title: Text(t.strizh.account),
+            subtitle: account != null
+                ? Text(account, maxLines: 1, overflow: TextOverflow.ellipsis)
+                : null,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(t.strizh.signIn, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                if (account == null)
+                  Text(t.strizh.signIn, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                 const Gap(4),
                 const Icon(Icons.chevron_right_rounded),
               ],
             ),
-            onTap: _openAccount,
+            onTap: () => account != null
+                ? _showAccountSheet(context, ref, account, t)
+                : showStrizhSignIn(context),
           ),
 
           // Технические разделы — только в режиме разработчика.
@@ -126,6 +131,70 @@ class SettingsPage extends HookConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _openAccountSite() async {
+  try {
+    await launchUrl(Uri.parse('https://strizhvpn.com/account'), mode: LaunchMode.externalApplication);
+  } catch (_) {}
+}
+
+/// Лист аккаунта (когда вошли): почта + «Открыть на сайте» + «Выйти» (чистит вход, отключает VPN,
+/// удаляет премиум-профиль → возврат к бесплатному/стартовому экрану).
+void _showAccountSheet(BuildContext context, WidgetRef ref, String email, Translations t) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(t.strizh.account, textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+              const Gap(6),
+              Text(email, textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              const Gap(16),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _openAccountSite();
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(t.strizh.accountOnSite),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+              ),
+              const Gap(10),
+              FilledButton.icon(
+                onPressed: () async {
+                  Navigator.of(ctx).pop();
+                  final prof = ref.read(activeProfileProvider).valueOrNull;
+                  await ref.read(strizhAccountProvider.notifier).signOut();
+                  if (prof != null) {
+                    try {
+                      await ref.read(profilesNotifierProvider.notifier).deleteProfile(prof);
+                    } catch (_) {}
+                  }
+                },
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: Text(t.strizh.signOut),
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.colorScheme.errorContainer,
+                  foregroundColor: theme.colorScheme.onErrorContainer,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class SettingsSection extends HookConsumerWidget {

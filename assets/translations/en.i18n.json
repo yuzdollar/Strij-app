@@ -1384,6 +1384,8 @@
     "locationsTitle": "Choose a location",
     "locationsEmpty": "No locations available yet",
     "tagPremium": "Premium",
-    "tagFree": "Free"
+    "tagFree": "Free",
+    "signOut": "Sign out",
+    "retry": "Retry"
   }
 }

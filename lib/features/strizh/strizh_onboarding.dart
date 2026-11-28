@@ -4,6 +4,7 @@ import 'package:hiddify/core/theme/app_theme.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
+import 'package:hiddify/features/strizh/strizh_account.dart';
 import 'package:hiddify/features/strizh/strizh_api.dart';
 import 'package:hiddify/gen/assets.gen.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -98,6 +99,8 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
         if (subId == null) {
           throw StrizhException(_t.strizh.errNoSub);
         }
+        // Запоминаем вход ДО подстановки профиля (после неё виджет уничтожается → ref недоступен).
+        await ref.read(strizhAccountProvider.notifier).signIn(email);
         await _activate(subId, 'Strizh VPN');
       });
 
