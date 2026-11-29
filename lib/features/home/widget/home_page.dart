@@ -5,8 +5,11 @@ import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/app_info/app_info_provider.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/theme/app_theme.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
+import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
+import 'package:hiddify/features/proxy/model/proxy_entity.dart';
 import 'package:hiddify/features/strizh/strizh_connected.dart';
 import 'package:hiddify/features/strizh/strizh_geo.dart';
 import 'package:hiddify/features/strizh/strizh_onboarding.dart';
@@ -22,13 +25,19 @@ class HomePage extends HookConsumerWidget {
     final t = ref.watch(translationsProvider).requireValue;
     // final hasAnyProfile = ref.watch(hasAnyProfileProvider);
     final activeProfile = ref.watch(activeProfileProvider);
-    // Подсветка страны подключения на карте: страна выбранного сервера (как в списке),
-    // фолбэк — гео выходного IP. Так подсветка совпадает с чипом и списком.
-    final proxyCc = ref.watch(activeProxyNotifierProvider).valueOrNull?.ipinfo.countryCode ?? '';
-    final exitCc = ref.watch(ipInfoNotifierProvider).valueOrNull?.countryCode ?? '';
-    final liveCc = (proxyCc.isNotEmpty ? proxyCc : exitCc).toUpperCase();
-    if (liveCc.isNotEmpty) lastConnectedCountry = liveCc; // «липкая» страна (общая с чипом)
-    final glow = countryCentroids[lastConnectedCountry];
+    // Страна сервера для карты: гео выходного IP, иначе тег выбранного сервера (remark = ISO-код,
+    // напр. «DE» — резолвится сразу, до гео), иначе гео из ipInfo. «Липкая» (общая с чипом).
+    final activeProxy = ref.watch(activeProxyNotifierProvider).valueOrNull;
+    final proxyCc = (activeProxy?.ipinfo.countryCode ?? '').toUpperCase();
+    final tag = (activeProxy?.name ?? '').toUpperCase();
+    final tagCc = tag.length == 2 ? tag : '';
+    final exitCc = (ref.watch(ipInfoNotifierProvider).valueOrNull?.countryCode ?? '').toUpperCase();
+    final liveCc = proxyCc.isNotEmpty ? proxyCc : (tagCc.isNotEmpty ? tagCc : exitCc);
+    if (liveCc.isNotEmpty) lastConnectedCountry = liveCc;
+    // Зум к стране — только пока VPN подключён; иначе карта показывает весь мир.
+    final connStatus = ref.watch(connectionNotifierProvider).valueOrNull;
+    final isConnected = connStatus?.isRunning ?? false;
+    final focus = isConnected ? countryCentroids[lastConnectedCountry] : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -66,73 +75,98 @@ class HomePage extends HookConsumerWidget {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Strizh: карта мира на тёмном фоне (по просьбе) + мягкое синее свечение к центру.
-          RepaintBoundary(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0, -.25),
-                  radius: .9,
-                  colors: [
-                    AppTheme.brandBlue.withValues(alpha: theme.brightness == Brightness.dark ? .10 : .06),
-                    AppTheme.brandBlue.withValues(alpha: 0),
-                  ],
-                  stops: const [0, 1],
-                ),
-                image: DecorationImage(
-                  image: const AssetImage('assets/images/world_map.png'),
-                  fit: BoxFit.cover,
-                  opacity: theme.brightness == Brightness.dark ? 0.08 : 0.06,
-                  colorFilter: ColorFilter.mode(
-                    theme.brightness == Brightness.dark ? Colors.white.withValues(alpha: .25) : Colors.black54,
-                    BlendMode.srcIn,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          // Strizh: свечение страны подключения на карте (cover-проекция равнопрямоугольной карты).
-          if (glow != null)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: LayoutBuilder(
-                  builder: (context, c) {
-                    const imgAspect = 2.111; // 2550x1208
-                    final w = c.maxWidth;
-                    final h = c.maxHeight;
-                    final scaledH = (w / imgAspect > h) ? w / imgAspect : h; // cover
-                    final scaledW = imgAspect * scaledH;
-                    final fx = (glow.$2 + 180) / 360; // долгота → доля ширины
-                    final fy = (90 - glow.$1) / 180; // широта → доля высоты
-                    final px = (w - scaledW) / 2 + fx * scaledW;
-                    final py = (h - scaledH) / 2 + fy * scaledH;
-                    return Stack(
-                      children: [
-                        Positioned(
-                          left: px - 75,
-                          top: py - 75,
-                          child: Container(
-                            width: 150,
-                            height: 150,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: RadialGradient(
-                                colors: [
-                                  AppTheme.brandBlue.withValues(alpha: .45),
-                                  AppTheme.brandBlue.withValues(alpha: .12),
-                                  AppTheme.brandBlue.withValues(alpha: 0),
-                                ],
-                                stops: const [0, .45, 1],
+          // Strizh: ДИНАМИЧЕСКАЯ карта мира. Отключено — виден весь мир (cover); подключено —
+          // карта плавно подъезжает и приближается к стране сервера, свечение страны в центре
+          // (всегда в кадре — чинит кейс с США, которая раньше обрезалась за краем). Слой свой,
+          // чтобы анимации контента не перерисовывали карту.
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final dark = theme.brightness == Brightness.dark;
+                  final w = c.maxWidth;
+                  final h = c.maxHeight;
+                  const imgAspect = 2.111; // 2550x1208, равнопрямоугольная
+                  // «мировой» размер = cover (карта покрывает весь экран)
+                  final coverH = (h >= w / imgAspect) ? h : w / imgAspect;
+                  final coverW = coverH * imgAspect;
+                  const zoom = 2.4;
+                  final zoomed = focus != null;
+                  final imgW = zoomed ? coverW * zoom : coverW;
+                  final imgH = zoomed ? coverH * zoom : coverH;
+                  final fx = zoomed ? (focus!.$2 + 180) / 360 : 0.5; // долгота → доля ширины
+                  final fy = zoomed ? (90 - focus!.$1) / 180 : 0.5; // широта → доля высоты
+                  // сдвигаем карту так, чтобы точка страны оказалась в центре экрана
+                  final left = w / 2 - fx * imgW;
+                  final top = h / 2 - fy * imgH;
+                  const dur = Duration(milliseconds: 900);
+                  const curve = Curves.easeInOutCubic;
+                  return Stack(
+                    children: [
+                      // мягкое синее свечение к центру (фон за картой)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: RadialGradient(
+                              center: const Alignment(0, -.25),
+                              radius: .9,
+                              colors: [
+                                AppTheme.brandBlue.withValues(alpha: dark ? .10 : .06),
+                                AppTheme.brandBlue.withValues(alpha: 0),
+                              ],
+                              stops: const [0, 1],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // сама карта — анимированный пан/зум
+                      AnimatedPositioned(
+                        duration: dur,
+                        curve: curve,
+                        left: left,
+                        top: top,
+                        width: imgW,
+                        height: imgH,
+                        child: Image.asset(
+                          'assets/images/world_map.png',
+                          fit: BoxFit.fill, // размер уже задан с нужным соотношением сторон
+                          opacity: AlwaysStoppedAnimation(dark ? 0.09 : 0.06),
+                          color: dark ? Colors.white.withValues(alpha: .28) : Colors.black54,
+                          colorBlendMode: BlendMode.srcIn,
+                        ),
+                      ),
+                      // свечение страны — в центре экрана (куда наведена карта); гаснет при отключении
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 500),
+                            opacity: zoomed ? 1 : 0,
+                            child: Center(
+                              child: Container(
+                                width: 190,
+                                height: 190,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: RadialGradient(
+                                  colors: [
+                                    AppTheme.brandBlue.withValues(alpha: .45),
+                                    AppTheme.brandBlue.withValues(alpha: .12),
+                                    AppTheme.brandBlue.withValues(alpha: 0),
+                                  ],
+                                  stops: const [0, .45, 1],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    );
-                  },
-                ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
+          ),
           Stack(
             alignment: Alignment.center,
             children: [
