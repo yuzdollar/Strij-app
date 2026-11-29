@@ -101,6 +101,11 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     if (!ok) notif.showErrorToast(t.pages.proxies.switchFailed);
   }
 
+  /// ISO-код страны из тега узла. Тег ядра может нести скрытый суффикс через «§»
+  /// (напр. «DE§0») — берём часть до «§». Для подписи/сопоставления, НЕ для changeProxy
+  /// (туда идёт сырой тег, который знает ядро).
+  String _ccFromTag(String tag) => tag.split('§').first.trim().toUpperCase();
+
   /// Выбирает выходной узел нужной страны в активной группе прокси. Группа появляется не сразу после
   /// коннекта, поэтому пробуем несколько раз. true — узел найден и закреплён; false — не нашли.
   Future<bool> _selectCountry(WidgetRef ref, String code) async {
@@ -109,7 +114,7 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
       final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
       if (g != null) {
         for (final it in g.items) {
-          final tagCc = it.tag.toUpperCase();
+          final tagCc = _ccFromTag(it.tag);
           final geoCc = (it.ipinfo.countryCode).toUpperCase();
           if (tagCc == code || geoCc == code) {
             try {
@@ -186,7 +191,7 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
           try {
             await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, bestTag);
           } catch (_) {}
-          return bestTag;
+          return _ccFromTag(bestTag); // для подписи — чистый ISO-код, не сырой тег
         }
       }
       await Future.delayed(const Duration(milliseconds: 450));
@@ -199,7 +204,7 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
         try {
           await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, it.tag);
         } catch (_) {}
-        return it.tag;
+        return _ccFromTag(it.tag);
       }
     }
     return null;

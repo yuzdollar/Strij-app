@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
@@ -86,9 +87,15 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
         if (ref.read(addProfileNotifierProvider).hasError) {
           throw StrizhException(_t.strizh.errApplySub);
         }
-        try {
-          await ref.read(connectionNotifierProvider.notifier).toggleConnection();
-        } catch (_) {/* авто-коннект не удался — покажется кнопка подключения */}
+        // Подключаемся только если VPN ещё НЕ запущен; иначе переподключение на новый профиль
+        // сделает слушатель смены активного профиля, а наш toggle устроил бы гонку и ронял
+        // gRPC-канал («Unexpected failure», errorCode 10).
+        final status = ref.read(connectionNotifierProvider).valueOrNull;
+        if (status == null || status.isDisconnected) {
+          try {
+            await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+          } catch (_) {/* авто-коннект не удался — покажется кнопка подключения */}
+        }
         if (mounted) Navigator.of(context).pop();
       });
 

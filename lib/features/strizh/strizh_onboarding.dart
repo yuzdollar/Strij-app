@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/theme/app_theme.dart';
+import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
@@ -71,9 +72,15 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
     if (ref.read(addProfileNotifierProvider).hasError) {
       throw StrizhException(_t.strizh.errApplySub);
     }
-    try {
-      await ref.read(connectionNotifierProvider.notifier).toggleConnection();
-    } catch (_) {/* не удалось авто-коннект — покажется большая кнопка подключения */}
+    // Подключаемся только если VPN ещё НЕ запущен. Если уже запущен, переподключение на новый
+    // профиль выполнит слушатель смены активного профиля (connection_notifier.reconnect) — наш
+    // toggle тут устроил бы гонку и ронял gRPC-канал («Unexpected failure», errorCode 10).
+    final status = ref.read(connectionNotifierProvider).valueOrNull;
+    if (status == null || status.isDisconnected) {
+      try {
+        await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+      } catch (_) {/* не удалось авто-коннект — покажется большая кнопка подключения */}
+    }
   }
 
   Future<void> _free() => _run(() async {
