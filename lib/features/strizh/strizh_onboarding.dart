@@ -66,13 +66,22 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
   /// Повторная отправка кода на тот же email (с кулдауном, без блокировки всей формы).
   Future<void> _resend() async {
     if (_resendIn > 0 || _loading) return;
-    _startResendCooldown();
+    _startResendCooldown(); // гасим кнопку сразу — от даблтапа
     try {
       await _api.requestCode(_emailCtrl.text.trim());
+      if (mounted) setState(() => _error = null); // свежий код ушёл — убираем старую ошибку
     } on StrizhException catch (e) {
-      if (mounted) setState(() => _error = strizhErrorText(_t, e));
+      _resendTimer?.cancel();
+      if (mounted) setState(() {
+        _resendIn = 0; // неудача — даём повторить сразу
+        _error = strizhErrorText(_t, e);
+      });
     } catch (_) {
-      if (mounted) setState(() => _error = _t.strizh.errNetwork);
+      _resendTimer?.cancel();
+      if (mounted) setState(() {
+        _resendIn = 0;
+        _error = _t.strizh.errNetwork;
+      });
     }
   }
 

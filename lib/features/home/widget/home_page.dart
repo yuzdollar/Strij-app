@@ -130,7 +130,9 @@ class HomePage extends HookConsumerWidget {
                         child: Image.asset(
                           'assets/images/world_map.png',
                           fit: BoxFit.fill, // размер уже задан с нужным соотношением сторон
-                          opacity: AlwaysStoppedAnimation(dark ? 0.09 : 0.06),
+                          // Подключено (zoomed) — карта ярче, чтобы страна сервера реально читалась;
+                          // мировой вид — еле заметный фон.
+                          opacity: AlwaysStoppedAnimation(zoomed ? (dark ? 0.16 : 0.10) : (dark ? 0.09 : 0.06)),
                           color: dark ? Colors.white.withValues(alpha: .28) : Colors.black54,
                           colorBlendMode: BlendMode.srcIn,
                         ),

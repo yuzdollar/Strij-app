@@ -91,8 +91,9 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     final notif = ref.read(inAppNotificationControllerProvider);
     notif.showInfoToast(t.strizh.switchingTo(country: strizhCountryName(code, ru: ru)));
     final cs = ref.read(connectionNotifierProvider).valueOrNull;
-    final connected = cs is Connected || cs is HotReloading;
-    if (!connected) {
+    // Подключаемся ТОЛЬКО если VPN реально отключён. Waiting/NoAvailableProxies/HotReloading —
+    // это «запущен» (isRunning): toggleConnection там ОТКЛЮЧИЛ бы туннель вместо смены узла.
+    if (cs == null || cs.isDisconnected) {
       try {
         await ref.read(connectionNotifierProvider.notifier).toggleConnection();
       } catch (_) {}
@@ -140,8 +141,8 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     final notif = ref.read(inAppNotificationControllerProvider);
     notif.showInfoToast(t.strizh.findingFastest);
     final cs = ref.read(connectionNotifierProvider).valueOrNull;
-    final connected = cs is Connected || cs is HotReloading;
-    if (!connected) {
+    // Подключаемся ТОЛЬКО если VPN реально отключён (см. _tap) — иначе смена узла, а не дисконнект.
+    if (cs == null || cs.isDisconnected) {
       try {
         await ref.read(connectionNotifierProvider.notifier).toggleConnection();
       } catch (_) {}
@@ -219,52 +220,66 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     final free = _isFree;
 
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              t.strizh.locationsTitle,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const Gap(14),
-            if (locs == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 36),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Column(
-                  children: [
-                    Text(
-                      t.strizh.errNetwork,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                    const Gap(12),
-                    OutlinedButton(onPressed: _load, child: Text(t.strizh.retry)),
-                  ],
+      // Ограничиваем высоту листа и делаем список прокручиваемым — иначе при многих странах
+      // (растёт флот RU/TM) нижние строки уезжают за экран и до них не дотянуться.
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.82),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t.strizh.locationsTitle,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const Gap(14),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (locs == null)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 36),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (_error)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Column(
+                            children: [
+                              Text(
+                                t.strizh.errNetwork,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                              ),
+                              const Gap(12),
+                              OutlinedButton(onPressed: _load, child: Text(t.strizh.retry)),
+                            ],
+                          ),
+                        )
+                      else if (locs.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28),
+                          child: Text(
+                            t.strizh.locationsEmpty,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        )
+                      else ...[
+                        _autoRow(theme, t),
+                        ...locs.map((loc) => _row(theme, t, loc, free, ru)),
+                      ],
+                    ],
+                  ),
                 ),
-              )
-            else if (locs.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                child: Text(
-                  t.strizh.locationsEmpty,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-              )
-            else ...[
-              _autoRow(theme, t),
-              ...locs.map((loc) => _row(theme, t, loc, free, ru)),
+              ),
             ],
-          ],
+          ),
         ),
       ),
     );
