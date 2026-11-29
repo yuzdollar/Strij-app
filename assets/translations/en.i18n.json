@@ -1396,6 +1396,8 @@
     "errFreeFailed": "Couldn’t get free access. Try again.",
     "errSendCode": "Couldn’t send the code. Try again.",
     "errBadCode": "Invalid or expired code.",
-    "errConfig": "Couldn’t load your configuration. Try again."
+    "errConfig": "Couldn’t load your configuration. Try again.",
+    "resendCode": "Resend code",
+    "resendIn": "Resend in ${s}s"
   }
 }

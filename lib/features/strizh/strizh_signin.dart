@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:hiddify/core/localization/translations.dart';
@@ -38,15 +40,47 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
   bool _codeStep = false;
   bool _loading = false;
   String? _error;
+  int _resendIn = 0;
+  Timer? _resendTimer;
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _email.dispose();
     _code.dispose();
     super.dispose();
   }
 
   Translations get _t => ref.read(translationsProvider).requireValue;
+
+  void _startResendCooldown([int seconds = 45]) {
+    _resendTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _resendIn = seconds);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _resendIn--;
+        if (_resendIn <= 0) timer.cancel();
+      });
+    });
+  }
+
+  /// Повторная отправка кода (с кулдауном, без блокировки всей формы).
+  Future<void> _resend() async {
+    if (_resendIn > 0 || _loading) return;
+    _startResendCooldown();
+    try {
+      await _api.requestCode(_email.text.trim());
+    } on StrizhException catch (e) {
+      if (mounted) setState(() => _error = strizhErrorText(_t, e));
+    } catch (_) {
+      if (mounted) setState(() => _error = _t.strizh.errNetwork);
+    }
+  }
 
   Future<void> _go(Future<void> Function() action) async {
     setState(() {
@@ -68,7 +102,10 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
         final e = _email.text.trim();
         if (!e.contains('@') || !e.contains('.')) throw StrizhException(_t.strizh.errEmail);
         await _api.requestCode(e);
-        if (mounted) setState(() => _codeStep = true);
+        if (mounted) {
+          setState(() => _codeStep = true);
+          _startResendCooldown();
+        }
       });
 
   Future<void> _verify() => _go(() async {
@@ -171,9 +208,18 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
                     ),
             ),
             if (_codeStep)
-              TextButton(
-                onPressed: _loading ? null : () => setState(() => _codeStep = false),
-                child: Text(t.strizh.changeEmail),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _loading ? null : () => setState(() => _codeStep = false),
+                    child: Text(t.strizh.changeEmail),
+                  ),
+                  TextButton(
+                    onPressed: (_loading || _resendIn > 0) ? null : _resend,
+                    child: Text(_resendIn > 0 ? t.strizh.resendIn(s: _resendIn) : t.strizh.resendCode),
+                  ),
+                ],
               ),
           ],
         ),

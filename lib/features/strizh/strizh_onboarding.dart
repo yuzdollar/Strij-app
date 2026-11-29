@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/theme/app_theme.dart';
@@ -31,14 +33,47 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
   _Step _step = _Step.choose;
   bool _loading = false;
   String? _error;
+  // Антиспам повторной отправки кода: сколько секунд до следующей возможности.
+  int _resendIn = 0;
+  Timer? _resendTimer;
   // Переводы (slang). Выставляются в build до любого взаимодействия.
   late Translations _t;
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _emailCtrl.dispose();
     _codeCtrl.dispose();
     super.dispose();
+  }
+
+  void _startResendCooldown([int seconds = 45]) {
+    _resendTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _resendIn = seconds);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _resendIn--;
+        if (_resendIn <= 0) timer.cancel();
+      });
+    });
+  }
+
+  /// Повторная отправка кода на тот же email (с кулдауном, без блокировки всей формы).
+  Future<void> _resend() async {
+    if (_resendIn > 0 || _loading) return;
+    _startResendCooldown();
+    try {
+      await _api.requestCode(_emailCtrl.text.trim());
+    } on StrizhException catch (e) {
+      if (mounted) setState(() => _error = strizhErrorText(_t, e));
+    } catch (_) {
+      if (mounted) setState(() => _error = _t.strizh.errNetwork);
+    }
   }
 
   void _setBusy(bool v, [String? err]) {
@@ -94,7 +129,10 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
           throw StrizhException(_t.strizh.errEmail);
         }
         await _api.requestCode(email);
-        if (mounted) setState(() => _step = _Step.code);
+        if (mounted) {
+          setState(() => _step = _Step.code);
+          _startResendCooldown();
+        }
       });
 
   Future<void> _verify() => _run(() async {
@@ -158,10 +196,9 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
                   ),
                   const SizedBox(height: 16),
                 ],
-                if (_loading)
-                  const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: CircularProgressIndicator())
-                else
-                  ..._body(theme),
+                // Форма остаётся на экране при загрузке — спиннер крутится в самой кнопке
+                // (а не прячет поля, как раньше).
+                ..._body(theme),
               ],
             ),
           ),
@@ -182,26 +219,35 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5),
       );
 
+  /// Главная кнопка шага: при загрузке — спиннер внутри и неактивна (поля остаются видимыми).
+  Widget _primaryButton(String label, VoidCallback onPressed) => SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          onPressed: _loading ? null : onPressed,
+          style: _filledStyle,
+          child: _loading
+              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : Text(label),
+        ),
+      );
+
   List<Widget> _body(ThemeData theme) {
     switch (_step) {
       case _Step.choose:
         return [
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(onPressed: _free, style: _filledStyle, child: Text(_t.strizh.startFree)),
-          ),
+          _primaryButton(_t.strizh.startFree, _free),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton(
-              onPressed: () => setState(() => _step = _Step.email),
+              onPressed: _loading ? null : () => setState(() => _step = _Step.email),
               style: _outlinedStyle,
               child: Text(_t.strizh.loginOrRegister),
             ),
           ),
           const SizedBox(height: 18),
           TextButton(
-            onPressed: _openSite,
+            onPressed: _loading ? null : _openSite,
             child: Text(
               _t.strizh.accountOnSite,
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -214,6 +260,7 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
             controller: _emailCtrl,
             keyboardType: TextInputType.emailAddress,
             autofocus: true,
+            enabled: !_loading,
             decoration: InputDecoration(
               labelText: _t.strizh.email,
               hintText: _t.strizh.emailHint,
@@ -221,11 +268,11 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
             ),
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(onPressed: _sendCode, style: _filledStyle, child: Text(_t.strizh.getCode)),
+          _primaryButton(_t.strizh.getCode, _sendCode),
+          TextButton(
+            onPressed: _loading ? null : () => setState(() => _step = _Step.choose),
+            child: Text(_t.strizh.back),
           ),
-          TextButton(onPressed: () => setState(() => _step = _Step.choose), child: Text(_t.strizh.back)),
         ];
       case _Step.code:
         return [
@@ -239,16 +286,26 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
             controller: _codeCtrl,
             keyboardType: TextInputType.number,
             autofocus: true,
+            enabled: !_loading,
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
             decoration: const InputDecoration(hintText: '000000', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(onPressed: _verify, style: _filledStyle, child: Text(_t.strizh.loginAndConnect)),
+          _primaryButton(_t.strizh.loginAndConnect, _verify),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton(
+                onPressed: _loading ? null : () => setState(() => _step = _Step.email),
+                child: Text(_t.strizh.changeEmail),
+              ),
+              TextButton(
+                onPressed: (_loading || _resendIn > 0) ? null : _resend,
+                child: Text(_resendIn > 0 ? _t.strizh.resendIn(s: _resendIn) : _t.strizh.resendCode),
+              ),
+            ],
           ),
-          TextButton(onPressed: () => setState(() => _step = _Step.email), child: Text(_t.strizh.changeEmail)),
         ];
     }
   }
