@@ -107,23 +107,94 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
   /// (туда идёт сырой тег, который знает ядро).
   String _ccFromTag(String tag) => tag.split('§').first.trim().toUpperCase();
 
-  /// Выбирает выходной узел нужной страны в активной группе прокси. Группа появляется не сразу после
-  /// коннекта, поэтому пробуем несколько раз. true — узел найден и закреплён; false — не нашли.
+  /// Выбирает выходной узел нужной страны в активной группе прокси. Если у страны НЕСКОЛЬКО узлов
+  /// (мультинода — напр. 2 IP в Нидерландах), пингуем их и цепляем быстрейший ИЗ НИХ; если узел один
+  /// — цепляем сразу (пинг не нужен). Группа появляется не сразу после коннекта, поэтому ждём её.
+  /// true — узел страны закреплён; false — страна не нашлась.
   Future<bool> _selectCountry(WidgetRef ref, String code) async {
     if (code.isEmpty) return false;
+
+    // 1) дождаться группы, где есть хотя бы один узел нужной страны; собрать ТЕГИ этих узлов
+    // (сырой тег знает ядро — его и шлём в changeProxy; сопоставляем по ISO-коду из тега/geo).
+    String? groupTag;
+    final tags = <String>[];
     for (var i = 0; i < 12; i++) {
       final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
       if (g != null) {
+        tags.clear();
         for (final it in g.items) {
+          if (it.isGroup) continue;
+          final tagCc = _ccFromTag(it.tag);
+          final geoCc = (it.ipinfo.countryCode).toUpperCase();
+          if (tagCc == code || geoCc == code) tags.add(it.tag);
+        }
+        if (tags.isNotEmpty) {
+          groupTag = g.tag;
+          break;
+        }
+      }
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+    if (groupTag == null || tags.isEmpty) return false;
+
+    // Один узел страны — пинг не нужен, цепляем сразу.
+    if (tags.length == 1) {
+      try {
+        await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(groupTag, tags.first);
+      } catch (_) {}
+      return true;
+    }
+
+    // Несколько IP одной страны — пингуем ТОЛЬКО узлы этой страны (не всю флотилию) и берём
+    // быстрейший из них. urlTestProxies(tags) мерит адресно → меньше нагрузки и быстрее результат.
+    final wanted = tags.toSet();
+    try {
+      await ref.read(proxiesOverviewNotifierProvider.notifier).urlTestProxies(tags);
+    } catch (_) {}
+    for (var i = 0; i < 14; i++) {
+      final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+      if (g != null) {
+        String? bestTag;
+        var bestDelay = 1 << 30;
+        for (final it in g.items) {
+          if (it.isGroup || !wanted.contains(it.tag)) continue;
+          final d = it.urlTestDelay;
+          if (d > 0 && d < 65000 && d < bestDelay) {
+            bestDelay = d;
+            bestTag = it.tag;
+          }
+        }
+        if (bestTag != null) {
+          try {
+            await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, bestTag);
+          } catch (_) {}
+          return true;
+        }
+      }
+      await Future.delayed(const Duration(milliseconds: 450));
+    }
+
+    // Пинг так и не пришёл — перечитываем группу СВЕЖЕЙ и цепляем первый узел страны. Матч по КОДУ
+    // страны (как в фазе 1), НЕ по старым тегам: autoDispose мог пере-смонтироваться и сменить теги/
+    // группу. Пустую/ещё-не-подъехавшую группу не считаем провалом (несколько коротких повторов) —
+    // иначе на транзиентном null/ремаунте вылетало бы ложное «switch failed». false только если
+    // осевшая непустая группа реально не содержит узлов этой страны (честный провал).
+    for (var i = 0; i < 4; i++) {
+      final gf = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+      if (gf != null) {
+        for (final it in gf.items) {
+          if (it.isGroup) continue;
           final tagCc = _ccFromTag(it.tag);
           final geoCc = (it.ipinfo.countryCode).toUpperCase();
           if (tagCc == code || geoCc == code) {
             try {
-              await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, it.tag);
+              await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(gf.tag, it.tag);
             } catch (_) {}
             return true;
           }
         }
+        // группа осела (есть хотя бы один реальный узел), но нужной страны в ней нет — честный провал
+        if (gf.items.any((e) => !e.isGroup)) return false;
       }
       await Future.delayed(const Duration(milliseconds: 400));
     }
