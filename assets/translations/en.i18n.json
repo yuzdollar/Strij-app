@@ -1386,6 +1386,16 @@
     "tagPremium": "Premium",
     "tagFree": "Free",
     "signOut": "Sign out",
-    "retry": "Retry"
+    "retry": "Retry",
+    "autoFastest": "Automatic (fastest)",
+    "autoFastestHint": "Picks the fastest server by ping",
+    "switchingTo": "Switching to $country…",
+    "findingFastest": "Finding the fastest server…",
+    "signOutHint": "Disconnects and removes the subscription profile",
+    "errFreeLimit": "Daily free limit reached. Go Premium.",
+    "errFreeFailed": "Couldn’t get free access. Try again.",
+    "errSendCode": "Couldn’t send the code. Try again.",
+    "errBadCode": "Invalid or expired code.",
+    "errConfig": "Couldn’t load your configuration. Try again."
   }
 }

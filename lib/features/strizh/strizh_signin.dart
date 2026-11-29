@@ -55,7 +55,7 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
     try {
       await action();
     } on StrizhException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _error = strizhErrorText(_t, e));
     } catch (_) {
       if (mounted) setState(() => _error = _t.strizh.errNetwork);
     } finally {

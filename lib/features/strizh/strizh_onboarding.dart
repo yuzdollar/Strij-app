@@ -53,7 +53,7 @@ class _StrizhOnboardingState extends ConsumerState<StrizhOnboarding> {
     try {
       await action();
     } on StrizhException catch (e) {
-      _setBusy(false, e.message);
+      _setBusy(false, strizhErrorText(_t, e));
       return;
     } catch (_) {
       _setBusy(false, _t.strizh.errNetwork);

@@ -1,5 +1,14 @@
-/// Русское название страны по ISO-коду (для чипа/списка локаций); фолбэк — сам код.
-String strizhCountryName(String cc) => _ruNames[cc.toUpperCase()] ?? cc.toUpperCase();
+import 'package:hiddify/features/proxy/keep_top/country_names.dart';
+
+/// Название страны по ISO-коду (для чипа/списка локаций), ЛОКАЛИЗОВАННОЕ под язык приложения.
+/// [ru] == true (язык приложения русский) → русское название; иначе — английское (полный
+/// встроенный справочник Hiddify `countryNames`). Фолбэк — сам код. Так названия серверов идут
+/// на языке интерфейса, а не всегда по-русски.
+String strizhCountryName(String cc, {bool ru = false}) {
+  final code = cc.toUpperCase();
+  if (ru) return _ruNames[code] ?? countryNames[code] ?? code;
+  return countryNames[code] ?? code;
+}
 
 const Map<String, String> _ruNames = {
   'US': 'США', 'GB': 'Великобритания', 'DE': 'Германия', 'NL': 'Нидерланды',

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
+import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
@@ -56,12 +58,13 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
     final l = await _api.locations();
     if (!mounted) return;
     setState(() {
-      if (l.isEmpty) {
-        // Пусто может быть и ошибкой сети, и реально пустым каталогом — различаем для кнопки «Повторить».
+      // null = ошибка загрузки → экран «ошибка сети + Повторить»; список (в т.ч. пустой) = успех.
+      if (l == null) {
         _locs = [];
         _error = true;
       } else {
         _locs = l;
+        _error = false;
       }
     });
   }
@@ -80,7 +83,13 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
       showStrizhPremiumSheet(widget.rootCtx);
       return;
     }
-    final ref = widget.parentRef; // родительский ref — живёт после закрытия листа
+    // Всё ниже — на родительском ref (лист уже закрыт). Показываем тост, т.к. переключение идёт
+    // несколько секунд в фоне, а главный экран пока показывает старую страну.
+    final ref = widget.parentRef;
+    final t = ref.read(translationsProvider).requireValue;
+    final ru = ref.read(localePreferencesProvider) == AppLocale.ru;
+    final notif = ref.read(inAppNotificationControllerProvider);
+    notif.showInfoToast(t.strizh.switchingTo(country: strizhCountryName(code, ru: ru)));
     final cs = ref.read(connectionNotifierProvider).valueOrNull;
     final connected = cs is Connected || cs is HotReloading;
     if (!connected) {
@@ -88,13 +97,14 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
         await ref.read(connectionNotifierProvider.notifier).toggleConnection();
       } catch (_) {}
     }
-    await _selectCountry(ref, code);
+    final ok = await _selectCountry(ref, code);
+    if (!ok) notif.showErrorToast(t.pages.proxies.switchFailed);
   }
 
   /// Выбирает выходной узел нужной страны в активной группе прокси. Группа появляется не сразу после
-  /// коннекта, поэтому пробуем несколько раз.
-  Future<void> _selectCountry(WidgetRef ref, String code) async {
-    if (code.isEmpty) return;
+  /// коннекта, поэтому пробуем несколько раз. true — узел найден и закреплён; false — не нашли.
+  Future<bool> _selectCountry(WidgetRef ref, String code) async {
+    if (code.isEmpty) return false;
     for (var i = 0; i < 12; i++) {
       final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
       if (g != null) {
@@ -105,18 +115,101 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
             try {
               await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, it.tag);
             } catch (_) {}
-            return;
+            return true;
           }
         }
       }
       await Future.delayed(const Duration(milliseconds: 400));
     }
+    return false;
+  }
+
+  /// «Автоматически (быстрейший)»: подключаемся (если ещё нет), гоняем пинг по всем узлам
+  /// подписки и ЗАКРЕПЛЯЕМ узел с наименьшей задержкой. Дальше остаёмся на нём — авто-переизбора
+  /// нет (changeProxy пинит конкретный сервер), пока пользователь сам не сменит локацию.
+  Future<void> _tapAuto() async {
+    Navigator.of(context).pop();
+    final ref = widget.parentRef;
+    final t = ref.read(translationsProvider).requireValue;
+    final ru = ref.read(localePreferencesProvider) == AppLocale.ru;
+    final notif = ref.read(inAppNotificationControllerProvider);
+    notif.showInfoToast(t.strizh.findingFastest);
+    final cs = ref.read(connectionNotifierProvider).valueOrNull;
+    final connected = cs is Connected || cs is HotReloading;
+    if (!connected) {
+      try {
+        await ref.read(connectionNotifierProvider.notifier).toggleConnection();
+      } catch (_) {}
+    }
+    final cc = await _selectAuto(ref);
+    if (cc != null) {
+      notif.showInfoToast(t.strizh.switchingTo(country: strizhCountryName(cc, ru: ru)));
+    } else {
+      notif.showErrorToast(t.pages.proxies.switchFailed);
+    }
+  }
+
+  /// Авто-выбор: ждём группу, гоняем пинг, закрепляем узел с наименьшей задержкой. Возвращаем код
+  /// выбранной страны (тег узла = ISO-код) или null. ВАЖНО: нотифаер читаем свежим на каждом вызове
+  /// (провайдер autoDispose мог пере-смонтироваться за время цикла — кэшировать ссылку нельзя).
+  Future<String?> _selectAuto(WidgetRef ref) async {
+    // 1) дождаться появления группы с реальными узлами
+    String? groupTag;
+    for (var i = 0; i < 12; i++) {
+      final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+      if (g != null && g.items.any((e) => !e.isGroup)) {
+        groupTag = g.tag;
+        break;
+      }
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+    if (groupTag == null) return null;
+    // 2) замерить пинг по узлам
+    try {
+      await ref.read(proxiesOverviewNotifierProvider.notifier).urlTest(groupTag);
+    } catch (_) {}
+    // 3) дождаться результатов и закрепить самый быстрый
+    for (var i = 0; i < 16; i++) {
+      final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+      if (g != null) {
+        String? bestTag;
+        var bestDelay = 1 << 30;
+        for (final it in g.items) {
+          if (it.isGroup) continue;
+          final d = it.urlTestDelay;
+          if (d > 0 && d < 65000 && d < bestDelay) {
+            bestDelay = d;
+            bestTag = it.tag;
+          }
+        }
+        if (bestTag != null) {
+          try {
+            await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, bestTag);
+          } catch (_) {}
+          return bestTag;
+        }
+      }
+      await Future.delayed(const Duration(milliseconds: 450));
+    }
+    // 4) пинг так и не пришёл — закрепляем первый доступный узел (Авто всегда куда-то приводит).
+    final g = ref.read(proxiesOverviewNotifierProvider).valueOrNull;
+    if (g != null) {
+      for (final it in g.items) {
+        if (it.isGroup) continue;
+        try {
+          await ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(g.tag, it.tag);
+        } catch (_) {}
+        return it.tag;
+      }
+    }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final t = ref.watch(translationsProvider).requireValue;
+    final ru = ref.watch(localePreferencesProvider) == AppLocale.ru;
     final locs = _locs;
     final free = _isFree;
 
@@ -162,19 +255,63 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               )
-            else
-              ...locs.map((loc) => _row(theme, t, loc, free)),
+            else ...[
+              _autoRow(theme, t),
+              ...locs.map((loc) => _row(theme, t, loc, free, ru)),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _row(ThemeData theme, Translations t, Map<String, dynamic> loc, bool free) {
+  /// Строка «Автоматически (быстрейший)» — не премиум-замок: выбирает лучшее из того, что доступно.
+  Widget _autoRow(ThemeData theme, Translations t) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: theme.colorScheme.primaryContainer.withValues(alpha: .45),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _tapAuto,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(Icons.bolt_rounded, size: 26, color: theme.colorScheme.primary),
+                const Gap(12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t.strizh.autoFastest,
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        t.strizh.autoFastestHint,
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(ThemeData theme, Translations t, Map<String, dynamic> loc, bool free, bool ru) {
     final cc = (loc['code'] as String? ?? '').toUpperCase();
     final premium = loc['premium'] == true;
     final locked = premium && free;
-    final name = (loc['name'] as String?)?.trim();
+    // Текущая выбранная страна (липкая, общая с чипом) — отмечаем галочкой.
+    final selected = cc.isNotEmpty && cc == lastConnectedCountry.toUpperCase() && !locked;
+    // Название — ЛОКАЛИЗОВАННОЕ (а не русское `name` с бэкенда): на языке интерфейса.
+    final name = strizhCountryName(cc, ru: ru);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -194,7 +331,9 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
                 const Gap(12),
                 Expanded(
                   child: Text(
-                    (name != null && name.isNotEmpty) ? name : strizhCountryName(cc),
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -214,11 +353,20 @@ class _LocationsSheetState extends ConsumerState<_LocationsSheet> {
                     style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 const Gap(8),
-                Icon(
-                  locked ? Icons.lock_rounded : Icons.chevron_right_rounded,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                // Трейлинг = только состояние: выбранная страна (галочка) / премиум-замок у free.
+                // Обычная доступная страна — без шеврона (тап по строке переключает сразу).
+                if (selected)
+                  Semantics(
+                    label: t.connection.connected,
+                    child: Icon(Icons.check_circle_rounded, size: 18, color: theme.colorScheme.primary),
+                  )
+                else if (locked)
+                  Semantics(
+                    label: t.strizh.tagPremium,
+                    child: Icon(Icons.lock_rounded, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                  )
+                else
+                  const SizedBox(width: 18),
               ],
             ),
           ),

@@ -189,6 +189,12 @@ void _showAccountSheet(BuildContext context, WidgetRef ref, String email, Transl
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
+              const Gap(8),
+              Text(
+                t.strizh.signOutHint,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
             ],
           ),
         ),

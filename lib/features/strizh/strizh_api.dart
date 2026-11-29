@@ -1,5 +1,6 @@
 import 'package:android_id/android_id.dart';
 import 'package:dio/dio.dart';
+import 'package:hiddify/core/localization/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -43,7 +44,6 @@ class StrizhApi {
   /// Ответ сервера (в т.ч. 4xx) считается успехом соединения и возвращается сразу.
   Future<Response> _send(String method, String path, {Object? data, Options? options}) async {
     final order = <String>[_working, ..._bases.where((b) => b != _working)];
-    DioException? last;
     for (final b in order) {
       try {
         final r = await _dio.request(
@@ -62,13 +62,12 @@ class StrizhApi {
           DioExceptionType.unknown,
         };
         if (net.contains(e.type)) {
-          last = e;
           continue; // основной не ответил — пробуем зеркало
         }
         rethrow;
       }
     }
-    throw last ?? StrizhException('Ошибка сети');
+    throw StrizhException('Network error', StrizhErrorKind.network);
   }
 
   /// Идентификатор устройства для free-учёта. СТАБИЛЬНЫЙ: Android ANDROID_ID переживает
@@ -119,27 +118,29 @@ class StrizhApi {
       return data['sub_id'] as String;
     }
     if (r.statusCode == 403) {
-      throw StrizhException('Дневной бесплатный лимит исчерпан. Перейди на Premium.');
+      throw StrizhException('Daily free limit reached', StrizhErrorKind.freeLimit);
     }
-    throw StrizhException(_msg(r, 'Не удалось получить бесплатный доступ'));
+    throw StrizhException(_msg(r, 'Could not get free access'), StrizhErrorKind.freeFailed);
   }
 
-  /// Каталог локаций для экрана выбора страны: [{code, premium}]. Пусто при ошибке.
-  Future<List<Map<String, dynamic>>> locations() async {
+  /// Каталог локаций для экрана выбора страны: [{code, premium}].
+  /// null = ошибка загрузки (показать «ошибка сети + повтор»); пустой список = каталог реально
+  /// пуст (показать «пока нет локаций»). Так эти два состояния не путаются в UI.
+  Future<List<Map<String, dynamic>>?> locations() async {
     try {
       final r = await _send('GET', '/locations');
       if (r.statusCode == 200 && r.data is List) {
         return (r.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       }
     } catch (_) {}
-    return [];
+    return null;
   }
 
   /// Premium шаг 1: отправить код на email.
   Future<void> requestCode(String email) async {
     final r = await _send('POST', '/auth/request-code', data: {'email': email});
     if (r.statusCode == 200) return;
-    throw StrizhException(_msg(r, 'Не удалось отправить код'));
+    throw StrizhException(_msg(r, 'Could not send the code'), StrizhErrorKind.sendCodeFailed);
   }
 
   /// Premium шаг 2: подтвердить код -> JWT.
@@ -149,7 +150,7 @@ class StrizhApi {
     if (r.statusCode == 200 && data is Map && data['access_token'] != null) {
       return data['access_token'] as String;
     }
-    throw StrizhException(_msg(r, 'Неверный или просроченный код'));
+    throw StrizhException(_msg(r, 'Invalid or expired code'), StrizhErrorKind.badCode);
   }
 
   /// Premium шаг 3: по JWT получить sub_id активной подписки (null = подписки нет).
@@ -160,7 +161,7 @@ class StrizhApi {
       return data['sub_id'] as String;
     }
     if (r.statusCode == 404) return null; // активной подписки нет — надо купить
-    throw StrizhException(_msg(r, 'Не удалось получить конфигурацию'));
+    throw StrizhException(_msg(r, 'Could not get configuration'), StrizhErrorKind.configFailed);
   }
 
   String _msg(Response r, String fallback) {
@@ -172,9 +173,39 @@ class StrizhApi {
   }
 }
 
+/// Вид ошибки бэкенда — чтобы текст локализовать на языке приложения (а не показывать
+/// `detail` сервера, который на русском). [generic] — сообщение уже локализовано на клиенте
+/// (валидация email/кода и т.п.) и показывается как есть.
+enum StrizhErrorKind { generic, network, freeLimit, freeFailed, sendCodeFailed, badCode, configFailed }
+
 class StrizhException implements Exception {
-  StrizhException(this.message);
+  StrizhException(this.message, [this.kind = StrizhErrorKind.generic]);
   final String message;
+  final StrizhErrorKind kind;
   @override
   String toString() => message;
+}
+
+/// Локализованный текст ошибки для показа пользователю. Для известных видов берём перевод
+/// (на языке интерфейса); для [generic] — уже готовое сообщение исключения; для прочего — сеть.
+String strizhErrorText(Translations t, Object e) {
+  if (e is StrizhException) {
+    switch (e.kind) {
+      case StrizhErrorKind.generic:
+        return e.message;
+      case StrizhErrorKind.network:
+        return t.strizh.errNetwork;
+      case StrizhErrorKind.freeLimit:
+        return t.strizh.errFreeLimit;
+      case StrizhErrorKind.freeFailed:
+        return t.strizh.errFreeFailed;
+      case StrizhErrorKind.sendCodeFailed:
+        return t.strizh.errSendCode;
+      case StrizhErrorKind.badCode:
+        return t.strizh.errBadCode;
+      case StrizhErrorKind.configFailed:
+        return t.strizh.errConfig;
+    }
+  }
+  return t.strizh.errNetwork;
 }

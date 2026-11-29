@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
+import 'package:hiddify/core/localization/locale_preferences.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/theme/app_theme.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
@@ -46,10 +47,14 @@ class StrizhConnectedBody extends ConsumerWidget {
     final exitCc = ref.watch(ipInfoNotifierProvider).valueOrNull?.countryCode ?? '';
     final live = (proxyCc.isNotEmpty ? proxyCc : exitCc).toUpperCase();
     if (live.isNotEmpty) lastConnectedCountry = live; // запоминаем — чтобы флаг не откатывался
-    final cc = lastConnectedCountry;
-    final locationName = cc.isNotEmpty
-        ? strizhCountryName(cc)
-        : ((activeProxy?.name.isNotEmpty ?? false) ? activeProxy!.name : profile.name);
+    // Пока гео не определилось — берём код из тега выбранного сервера (в нашей подписке
+    // remark = ISO-код страны, напр. «DE»), но ТОЛЬКО если это валидный 2-буквенный код. Иначе
+    // не показываем сырую метку узла (могла бы быть не на языке интерфейса) — безопасное имя профиля.
+    final tag = (activeProxy?.name ?? '').toUpperCase();
+    final tagCc = tag.length == 2 ? tag : '';
+    final cc = lastConnectedCountry.isNotEmpty ? lastConnectedCountry : tagCc;
+    final ru = ref.watch(localePreferencesProvider) == AppLocale.ru;
+    final locationName = cc.isNotEmpty ? strizhCountryName(cc, ru: ru) : profile.name;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 6, 22, 46),
